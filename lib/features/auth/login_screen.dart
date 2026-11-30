@@ -3,6 +3,7 @@ import '../../core/api_client.dart';
 import '../../core/home_screen.dart';
 import '../../core/storage_service.dart';
 import '../../core/widgets/ui_helpers.dart';
+import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -116,6 +117,15 @@ class _LoginScreenState extends State<LoginScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Text('Entrar'),
+                  ),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: _cargando
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                      ),
+              child: const Text('¿No tienes cuenta? Regístrate'),
                   ),
                 ],
               ),
