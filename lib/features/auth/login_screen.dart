@@ -4,6 +4,7 @@ import '../../core/home_screen.dart';
 import '../../core/storage_service.dart';
 import '../../core/widgets/ui_helpers.dart';
 import 'register_screen.dart';
+import 'change_password_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -36,8 +37,14 @@ class _LoginScreenState extends State<LoginScreen> {
       });
       await StorageService.guardarToken(data['token'] as String);
       if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
+      final obligatorio = await StorageService.cambioObligatorio();
+      if (!mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+       builder: (_) => obligatorio
+        ? const ChangePasswordScreen(obligatorio: true)
+        : const HomeScreen(),
+        ),
         (_) => false,
       );
     } catch (e) {

@@ -1,5 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'api_client.dart';
 import 'storage_service.dart';
+import 'widgets/ui_helpers.dart';
+import '../models/usuario.dart';
+import '../features/auth/change_password_screen.dart';
 import '../features/auth/login_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/emitir/emitir_screen.dart';
@@ -27,6 +31,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _indice = 0;
+  late Future<Usuario> _usuarioFuturo;
 
   final List<_Modulo> _modulos = const [
     _Modulo('Inicio', Icons.dashboard, DashboardScreen()),
@@ -40,13 +45,62 @@ class _HomeScreenState extends State<HomeScreen> {
     _Modulo('Perfil', Icons.person, PerfilScreen()),
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    _usuarioFuturo = _cargarUsuario();
+  }
+
+  Future<Usuario> _cargarUsuario() async {
+    final data = await ApiClient.get('/auth/me');
+    debugPrint('ME: $data'); // temporal: para ver los campos reales
+    return Usuario.fromJson(data);
+  }
+
   Future<void> _cerrarSesion() async {
-    // Módulo I: aquí se llamará también a POST /auth/logout
+    try {
+      await ApiClient.post('/auth/logout');
+    } catch (_) {
+      // Aunque falle el aviso a la API, igual cerramos la sesión local
+    }
     await StorageService.borrarToken();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
       (_) => false,
+    );
+  }
+
+  Widget _encabezado() {
+    return DrawerHeader(
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.primaryContainer,
+      ),
+      child: FutureBuilder<Usuario>(
+        future: _usuarioFuturo,
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const Cargando();
+          }
+          final u = snap.data;
+          final inicial =
+              (u == null || u.nombre.isEmpty) ? '?' : u.nombre[0].toUpperCase();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              CircleAvatar(radius: 24, child: Text(inicial)),
+              const SizedBox(height: 8),
+              Text(
+                u?.nombreCompleto ?? 'Usuario',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              Text(u?.correo ?? ''),
+              Text(u == null ? '' : 'Matrícula ${u.matricula}'),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -57,11 +111,9 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(title: Text(actual.titulo)),
       drawer: Drawer(
         child: ListView(
+          padding: EdgeInsets.zero,
           children: [
-            const DrawerHeader(
-              child: Text('Facturación electrónica',
-                  style: TextStyle(fontSize: 20)),
-            ),
+            _encabezado(),
             for (var i = 0; i < _modulos.length; i++)
               ListTile(
                 leading: Icon(_modulos[i].icono),
@@ -73,6 +125,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               ),
             const Divider(),
+            ListTile(
+              leading: const Icon(Icons.password),
+              title: const Text('Cambiar clave'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const ChangePasswordScreen(),
+                  ),
+                );
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.logout),
               title: const Text('Cerrar sesión'),
