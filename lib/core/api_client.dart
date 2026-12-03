@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'config.dart';
 import 'storage_service.dart';
+import 'dart:typed_data';
 
 class ApiException implements Exception {
   final String mensaje;
@@ -80,4 +81,47 @@ class ApiClient {
     }
     return data;
   }
+
+  static Future<Uint8List> descargarPdf(String ruta) async {
+  final headers = await _headers();
+
+  final resp = await http.get(
+    _uri(ruta),
+    headers: {
+      'Authorization': headers['Authorization']!,
+      'Accept': 'application/pdf',
+    },
+  );
+
+  if (resp.statusCode == 401 &&
+      await StorageService.leerToken() != null) {
+    await StorageService.borrarToken();
+    onSesionExpirada?.call();
+    throw ApiException('Tu sesión ha expirado. Inicia sesión nuevamente.',
+        statusCode: 401);
+  }
+
+  if (resp.statusCode == 429) {
+    throw ApiException('Demasiadas solicitudes. Intenta más tarde.',
+        statusCode: 429);
+  }
+
+  if (resp.statusCode >= 400) {
+    String mensaje = 'No se pudo descargar el PDF.';
+    try {
+      final data = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (data is Map) {
+        mensaje = data['error']?.toString() ?? mensaje;
+      }
+    } catch (_) {}
+
+    throw ApiException(mensaje, statusCode: resp.statusCode);
+  }
+
+  if (resp.bodyBytes.isEmpty) {
+    throw ApiException('El servidor devolvió un PDF vacío.');
+  }
+
+  return resp.bodyBytes;
+}
 }
