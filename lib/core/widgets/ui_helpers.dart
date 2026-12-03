@@ -14,3 +14,10 @@ class Cargando extends StatelessWidget {
   Widget build(BuildContext context) =>
       const Center(child: CircularProgressIndicator());
 }
+
+String dinero(num v) {
+  final partes = v.toStringAsFixed(2).split('.');
+  final entero = partes[0]
+      .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+  return 'RD\$ $entero.${partes[1]}';
+}
