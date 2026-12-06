@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "videos": [
+    {
+      "id": "6b03bd2449f57e319a03ca30",
+      "nombre": "¿Qué es la Facturación Electrónica?",
+      "codigo_youtube": "oPc71x6FSCE",
+      "url": "https://www.youtube.com/watch?v=oPc71x6FSCE",
+      "embed": "https://www.youtube.com/embed/oPc71x6FSCE",
+      "miniatura": "https://img.youtube.com/vi/oPc71x6FSCE/hqdefault.jpg"
+    },
+    {
+      "id": "6b03bd2449f57e319a03ca31",
+      "nombre": "Cómo usar el Facturador Gratuito de la DGII | Facturación Electrónica paso a paso",
+      "codigo_youtube": "bodFo1uMMi4",
+      "url": "https://www.youtube.com/watch?v=bodFo1uMMi4",
+      "embed": "https://www.youtube.com/embed/bodFo1uMMi4",
+      "miniatura": "https://img.youtube.com/vi/bodFo1uMMi4/hqdefault.jpg"
+    },
+    {
+      "id": "6b03bd2449f57e319a03ca32",
+      "nombre": "DGII aclara qué pasará con quienes no implementen la facturación electrónica",
+      "codigo_youtube": "uvi-pFBA-I8",
+      "url": "https://www.youtube.com/watch?v=uvi-pFBA-I8",
+      "embed": "https://www.youtube.com/embed/uvi-pFBA-I8",
+      "miniatura": "https://img.youtube.com/vi/uvi-pFBA-I8/hqdefault.jpg"
+    }
+  ]
+}

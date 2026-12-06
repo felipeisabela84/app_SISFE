@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "total": 1,
+  "pagina": 1,
+  "preguntas": [
+    {
+      "id": "6b0434b6baa7675fcb0865c7",
+      "titulo": "Prueba de foro, verifica que puedas responder",
+      "contenido": "Esto es una prueba de foro, ya si practicas que puedes responder.",
+      "autor": "amadis suarez",
+      "autor_foto_url": null,
+      "matricula": "99999999",
+      "usuario_id": "6b03ca19d9b57bf8190ab23d",
+      "total_respuestas": 2,
+      "creado": "2026-11-23T08:42:30-04:00"
+    }
+  ]
+}
