@@ -10,9 +10,9 @@ import '../features/emitir/emitir_screen.dart';
 import '../features/facturas/facturas_screen.dart';
 import '../features/clientes_productos/clientes_screen.dart';
 import '../features/clientes_productos/productos_screen.dart';
-import '../features/contenido/noticias_screen.dart';
-import '../features/contenido/videos_screen.dart';
-import '../features/contenido/foro_screen.dart';
+import '../features/comunidad/noticias_screen.dart';
+import '../features/comunidad/videos_screen.dart';
+import '../features/comunidad/foro_screen.dart';
 import '../features/camara/perfil_screen.dart';
 
 class _Modulo {
@@ -53,7 +53,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<Usuario> _cargarUsuario() async {
     final data = await ApiClient.get('/auth/me');
-    debugPrint('ME: $data'); // temporal: para ver los campos reales
     return Usuario.fromJson(data);
   }
 

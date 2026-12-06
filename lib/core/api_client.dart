@@ -82,6 +82,24 @@ class ApiClient {
     return data;
   }
 
+  /// Sube un archivo como `multipart/form-data` (foto de perfil, adjuntos,
+  /// logo). [campo] es el nombre del campo que espera la API (`foto`,
+  /// `archivo`, `logo`) y [campos] los datos de texto que van con él.
+  static Future<Map<String, dynamic>> subirArchivo(
+    String ruta,
+    String campo,
+    String rutaArchivo, {
+    Map<String, String>? campos,
+  }) async {
+    final headers = await _headers();
+    final peticion = http.MultipartRequest('POST', _uri(ruta))
+      ..headers['Authorization'] = headers['Authorization']!
+      ..fields.addAll(campos ?? {})
+      ..files.add(await http.MultipartFile.fromPath(campo, rutaArchivo));
+    final resp = await http.Response.fromStream(await peticion.send());
+    return _procesar(resp);
+  }
+
   static Future<Uint8List> descargarPdf(String ruta) async {
   final headers = await _headers();
 

@@ -1,0 +1,1342 @@
+openapi: 3.0.3
+info:
+  title: API Facturación Electrónica · Práctica ITLA
+  version: 1.5.0
+  description: |
+    API de práctica para apps móviles. Emite e-CF **reales en el ambiente DGII TesteCF** (sin validez fiscal),
+    todos con el mismo RNC de la empresa de pruebas configurada por el profesor.
+
+    ## Autenticación (un solo header, sin "Bearer")
+    1. **Sin sesión:** envíe su matrícula: `Authorization: 20240000`
+    2. **Con sesión:** `POST /auth/login` devuelve un `token` con forma `20240000.ab12…`.
+       Envíe ese token en el **mismo header** `Authorization` (reemplaza a la matrícula).
+       El token incluye su matrícula, así el servidor sabe qué estudiante y qué usuario hizo cada llamada.
+
+    El prefijo `Bearer ` es opcional (se acepta si lo envía).
+
+    En Swagger: botón **Authorize** → escriba la matrícula o el token.
+
+    Todas las llamadas quedan registradas y las puede ver en el [portal del estudiante](/).
+
+    ## Respuestas
+    Todas son JSON con `ok: true|false`. Los errores traen `error` (mensaje) y `codigo`.
+
+    ## Límites de uso (rate limit)
+    Para cortar bucles infinitos y reintentos sin pausa. El uso normal de una app no los alcanza.
+
+    | Operación | Límite |
+    |---|---|
+    | Emitir (`POST /facturas`, notas, emitir borrador) | 10 por minuto y 200 por día |
+    | Login, recuperar clave, crear usuario | 20 por minuto |
+    | Subir foto o adjunto | 20 por minuto |
+    | Consulta de RNC (`/rnc/{rnc}`) | 20 por minuto |
+    | Cualquier otra llamada | 120 por minuto |
+    | Archivos públicos (`/archivos/{token}`) | 300 por minuto por IP |
+
+    Al excederlo responde **HTTP 429** con `codigo: RATE_LIMIT`, `reintentar_en` (segundos) y el header `Retry-After`.
+    Cada respuesta trae `X-RateLimit-Limit`, `X-RateLimit-Remaining` y `X-RateLimit-Reset`.
+    Su app debe **esperar** antes de reintentar (no reintente en bucle). El polling de `/estado` cada 3 s está dentro del límite.
+servers:
+  - url: /apix
+components:
+  securitySchemes:
+    Matricula:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: 'Matrícula del estudiante (ej. 20240000) o token de sesión (ej. 20240000.ab12cd…)'
+  schemas:
+    Error:
+      type: object
+      properties:
+        ok: {type: boolean, example: false}
+        error: {type: string}
+        codigo: {type: string}
+    Usuario:
+      type: object
+      properties:
+        id: {type: string}
+        correo: {type: string}
+        nombre: {type: string}
+        apellido: {type: string}
+        matricula: {type: string}
+        creado: {type: string, format: date-time}
+        ultimo_login: {type: string, format: date-time, nullable: true}
+        foto_url: {type: string, nullable: true, description: 'URL pública de la foto de perfil'}
+    Item:
+      type: object
+      required: [cantidad]
+      description: 'Envíe descripcion + precio_unitario, **o** un producto_id de su catálogo (los demás campos se completan desde el producto).'
+      properties:
+        producto_id: {type: string, description: 'Opcional. ID de GET /productos'}
+        descripcion: {type: string, example: Servicio de desarrollo móvil}
+        cantidad: {type: number, example: 2}
+        precio_unitario: {type: number, example: 1500}
+        tasa_itbis: {type: integer, enum: [18, 16, 0], default: 18}
+        descuento: {type: number, default: 0}
+        bien_servicio: {type: integer, enum: [1, 2], default: 1, description: '1 producto (bien), 2 servicio (también "bien"/"producto"/"servicio"). Inválido → 422. Con producto_id se toma del producto.'}
+        unidad_medida: {type: integer, default: 47, description: 'Código DGII (GET /catalogos/unidades_medida). 47 = Unidad'}
+    FacturaNueva:
+      type: object
+      required: [tipo_ecf, items, latitud, longitud]
+      properties:
+        tipo_ecf: {type: string, enum: ['31', '32', '44', '45'], description: '31 Crédito Fiscal (requiere RNC), 32 Consumo, 44 Regímenes Especiales (RNC, ITBIS 0), 45 Gubernamental (RNC que empieza con 4). Las notas 33/34 se emiten con /facturas/{id}/nota-credito|nota-debito'}
+        cliente_id: {type: string, description: 'Opcional. ID de GET /clientes: completa rnc_receptor, razon_social_receptor y dirección'}
+        rnc_receptor: {type: string, example: '131880681', description: 'Obligatorio para 31 (9 u 11 dígitos)'}
+        razon_social_receptor: {type: string, example: EMPRESA EJEMPLO SRL, description: Obligatorio para 31}
+        direccion_receptor: {type: string}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Item'}
+        latitud: {type: number, example: 18.4861, description: Latitud donde se emite la factura}
+        longitud: {type: number, example: -69.9312, description: Longitud donde se emite la factura}
+        tipo_pago: {type: integer, enum: [1, 2], default: 1, description: '1 contado, 2 crédito'}
+        forma_pago: {type: integer, default: 1, description: '1 efectivo, 2 cheque/transferencia, 3 tarjeta débito, 4 tarjeta crédito, 5 venta a crédito, 6 bonos, 7 permuta, 8 otra'}
+        notas: {type: string, description: Se imprime en el PDF}
+        uid: {type: string, description: 'Opcional (máx. 40). Evita duplicados si reintenta la misma factura'}
+    Factura:
+      type: object
+      properties:
+        id: {type: string}
+        uid: {type: string}
+        tipo_ecf: {type: string}
+        tipo_nombre: {type: string}
+        ncf: {type: string, example: E310000000001}
+        fecha_emision: {type: string, format: date}
+        receptor: {type: object, properties: {rnc: {type: string}, razon_social: {type: string}, direccion: {type: string}}}
+        subtotal: {type: number}
+        total_itbis: {type: number}
+        total: {type: number}
+        estado_dgii: {type: string, enum: [enviado, aceptado, aceptado_obs, rechazado]}
+        track_id: {type: string, nullable: true}
+        mensaje_dgii: {type: string, nullable: true}
+        ubicacion: {type: object, properties: {latitud: {type: number}, longitud: {type: number}}}
+        qr_url: {type: string, description: URL de consulta del timbre en DGII (contenido del QR)}
+        referencia:
+          type: object
+          nullable: true
+          description: Solo en notas 33/34
+          properties: {factura_id: {type: string}, ncf: {type: string}, fecha: {type: string}, codigo: {type: integer}, codigo_nombre: {type: string}}
+        anulada: {type: boolean}
+        saldo: {type: number, nullable: true, description: Total menos notas de crédito}
+        notas_relacionadas: {type: array, items: {type: object, properties: {id: {type: string}, tipo_ecf: {type: string}, ncf: {type: string}, total: {type: number}, estado_dgii: {type: string}}}}
+        adjuntos: {type: array, items: {$ref: '#/components/schemas/Adjunto'}}
+        pdf_url: {type: string}
+        creado: {type: string, format: date-time}
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              linea: {type: integer}
+              descripcion: {type: string}
+              cantidad: {type: number}
+              precio_unitario: {type: number}
+              descuento: {type: number}
+              tasa_itbis: {type: integer}
+              itbis: {type: number}
+              subtotal: {type: number}
+    Pregunta:
+      type: object
+      properties:
+        id: {type: string}
+        titulo: {type: string}
+        contenido: {type: string}
+        autor: {type: string}
+        matricula: {type: string}
+        usuario_id: {type: string}
+        total_respuestas: {type: integer}
+        creado: {type: string, format: date-time}
+        respuestas:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              contenido: {type: string}
+              autor: {type: string}
+              matricula: {type: string}
+              usuario_id: {type: string}
+              creado: {type: string, format: date-time}
+    Cliente:
+      type: object
+      properties:
+        id: {type: string}
+        rnc: {type: string, nullable: true, example: '131880681'}
+        nombre: {type: string, example: EMPRESA EJEMPLO SRL}
+        nombre_comercial: {type: string}
+        telefono: {type: string, example: 809-555-1234}
+        correo: {type: string, example: compras@ejemplo.com}
+        direccion: {type: string}
+        municipio: {type: string, nullable: true, example: '010100'}
+        provincia: {type: string, nullable: true, example: '010000'}
+        latitud: {type: number, nullable: true}
+        longitud: {type: number, nullable: true}
+        notas: {type: string}
+        creado: {type: string, format: date-time}
+        actualizado: {type: string, format: date-time}
+    ClienteNuevo:
+      type: object
+      required: [nombre]
+      properties:
+        nombre: {type: string, example: EMPRESA EJEMPLO SRL, description: Razón social o nombre}
+        rnc: {type: string, example: '131880681', description: 'Opcional, 9 u 11 dígitos. Único por usuario'}
+        nombre_comercial: {type: string}
+        telefono: {type: string, example: 809-555-1234}
+        correo: {type: string, example: compras@ejemplo.com}
+        direccion: {type: string, example: 'Av. Las Américas, Santo Domingo Este'}
+        provincia: {type: string, example: '320000', description: GET /catalogos/provincias}
+        municipio: {type: string, example: '320100', description: GET /catalogos/municipios}
+        latitud: {type: number, example: 18.4861}
+        longitud: {type: number, example: -69.9312}
+        notas: {type: string}
+    Producto:
+      type: object
+      properties:
+        id: {type: string}
+        codigo: {type: string, nullable: true}
+        nombre: {type: string}
+        descripcion: {type: string}
+        categoria: {type: string}
+        precio: {type: number, description: Precio sin ITBIS}
+        tasa_itbis: {type: integer, enum: [18, 16, 0]}
+        precio_con_itbis: {type: number}
+        unidad_medida: {type: integer}
+        unidad_nombre: {type: string}
+        bien_servicio: {type: integer, enum: [1, 2], description: '1 producto (bien), 2 servicio'}
+        tipo: {type: string, enum: [producto, servicio]}
+        bien_servicio_nombre: {type: string, enum: [Producto, Servicio]}
+        imagen_url: {type: string, nullable: true}
+        activo: {type: boolean}
+        creado: {type: string, format: date-time}
+        actualizado: {type: string, format: date-time}
+    ProductoNuevo:
+      type: object
+      required: [nombre, precio]
+      properties:
+        nombre: {type: string, example: Mouse inalámbrico, description: 'Texto que sale en la factura (máx. 80)'}
+        precio: {type: number, example: 850, description: Precio unitario sin ITBIS}
+        codigo: {type: string, example: MOU-001, description: Opcional, único por usuario}
+        descripcion: {type: string}
+        categoria: {type: string, example: Tecnología}
+        tasa_itbis: {type: integer, enum: [18, 16, 0], default: 18}
+        unidad_medida: {type: integer, default: 47, description: GET /catalogos/unidades_medida}
+        bien_servicio: {type: integer, enum: [1, 2], default: 1, description: '**1 = producto (bien), 2 = servicio.** También acepta el texto "bien", "producto" o "servicio". Cualquier otro valor → 422 BIEN_SERVICIO_INVALIDO.'}
+        tipo: {type: string, enum: [producto, servicio], description: 'Alias legible de bien_servicio (envíe uno de los dos)'}
+        imagen_url: {type: string, example: 'https://picsum.photos/seed/mouse/400'}
+        activo: {type: boolean, default: true}
+    Calculo:
+      type: object
+      properties:
+        tipo_ecf: {type: string}
+        items: {type: array, items: {type: object}}
+        cantidad_items: {type: integer}
+        descuentos: {type: number}
+        gravado_18: {type: number}
+        gravado_16: {type: number}
+        exento: {type: number}
+        subtotal: {type: number}
+        itbis_18: {type: number}
+        itbis_16: {type: number}
+        total_itbis: {type: number}
+        total: {type: number}
+        envio_dgii: {type: string, description: 'RFCE (32 < RD$250,000) o e-CF completo'}
+        valida_para_emitir: {type: boolean}
+        avisos: {type: array, items: {type: string}}
+        conversion: {type: object, description: 'Solo si envió moneda', properties: {monto: {type: number}, de: {type: string}, a: {type: string}, resultado: {type: number}, tasa: {type: number}}}
+    BorradorNuevo:
+      type: object
+      description: 'Mismos campos que una factura, todos opcionales. Se guarda aunque esté incompleto.'
+      properties:
+        nombre: {type: string, example: Pedido de la tienda, description: Nombre para identificarlo en la app}
+        tipo_ecf: {type: string, enum: ['31', '32']}
+        cliente_id: {type: string}
+        rnc_receptor: {type: string}
+        razon_social_receptor: {type: string}
+        direccion_receptor: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/Item'}}
+        latitud: {type: number}
+        longitud: {type: number}
+        tipo_pago: {type: integer}
+        forma_pago: {type: integer}
+        notas: {type: string}
+    Borrador:
+      allOf:
+        - {$ref: '#/components/schemas/BorradorNuevo'}
+        - type: object
+          properties:
+            id: {type: string}
+            total: {type: number, nullable: true}
+            calculo: {allOf: [{$ref: '#/components/schemas/Calculo'}], nullable: true}
+            completo: {type: boolean, description: 'true si tiene tipo e items válidos (latitud/longitud se pueden enviar al emitir)'}
+            error_calculo: {type: string, nullable: true}
+            creado: {type: string, format: date-time}
+            actualizado: {type: string, format: date-time}
+    Adjunto:
+      type: object
+      properties:
+        id: {type: string}
+        categoria: {type: string, enum: [recibo, firma, foto, otro]}
+        descripcion: {type: string}
+        url: {type: string, description: 'URL pública (sin header)'}
+        mime: {type: string}
+        tamano: {type: integer}
+        ancho: {type: integer}
+        alto: {type: integer}
+        creado: {type: string, format: date-time}
+    NotaNueva:
+      type: object
+      required: [latitud, longitud]
+      properties:
+        codigo_modificacion: {type: integer, enum: [1, 2, 3], description: '1 anulación total (solo crédito), 2 corrección de texto, 3 corrección de montos'}
+        motivo: {type: string, description: Se imprime en el PDF}
+        items: {type: array, items: {$ref: '#/components/schemas/Item'}, description: 'Obligatorio salvo anulación total'}
+        latitud: {type: number, example: 18.4861}
+        longitud: {type: number, example: -69.9312}
+        uid: {type: string, description: Opcional; evita duplicados al reintentar}
+    MiEmpresa:
+      type: object
+      properties:
+        configurada: {type: boolean, description: 'false → se imprimen el nombre y correo del usuario'}
+        nombre: {type: string, description: Razón social impresa (o nombre del usuario si no está configurada)}
+        nombre_comercial: {type: string}
+        direccion: {type: string}
+        telefono: {type: string}
+        correo: {type: string}
+        sitio_web: {type: string}
+        rnc_impreso: {type: string, description: 'RNC real de la empresa de pruebas (coincide con el XML firmado y el QR)'}
+        logo_url: {type: string, nullable: true, description: URL pública del logo propio}
+        usa_logo_por_defecto: {type: boolean}
+        logo_por_defecto_url: {type: string}
+        actualizado: {type: string, format: date-time, nullable: true}
+        nota: {type: string, nullable: true}
+    MiEmpresaCambios:
+      type: object
+      description: 'Envíe solo los campos a cambiar (PUT y PATCH son parciales). Un campo vacío ("") lo borra.'
+      properties:
+        nombre: {type: string, minLength: 2, maxLength: 120, example: Repuestos Gómez SRL}
+        nombre_comercial: {type: string, maxLength: 120, example: Repuestos Gómez}
+        direccion: {type: string, maxLength: 250, example: 'Calle Duarte 12, Santiago'}
+        telefono: {type: string, example: 809-555-4321}
+        correo: {type: string, format: email, example: ventas@repuestosgomez.do}
+        sitio_web: {type: string, example: 'https://repuestosgomez.do'}
+  responses:
+    NoAutorizado:
+      description: Falta la matrícula o el token de sesión, o es inválido
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    LimiteExcedido:
+      description: 'Demasiadas solicitudes (rate limit). Espere `reintentar_en` segundos / header Retry-After.'
+      headers:
+        Retry-After: {schema: {type: integer}, description: Segundos a esperar}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {ok: false, error: 'Demasiadas solicitudes: máximo 10 por minuto para este tipo de operación. Espere 42 s.', codigo: RATE_LIMIT, grupo: emision_min, limite: 10, ventana_segundos: 60, reintentar_en: 42}}}
+    Validacion:
+      description: Datos inválidos
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+security:
+  - Matricula: []
+tags:
+  - name: Usuarios y sesión
+  - name: Facturas
+  - name: Clientes
+    description: 'Catálogo de clientes del usuario logueado (CRUD). PUT y PATCH actualizan solo los campos enviados.'
+  - name: Productos
+    description: 'Catálogo de productos/servicios del usuario logueado (CRUD).'
+  - name: Borradores
+    description: 'Facturas guardadas sin enviar a DGII; se emiten después con /borradores/{id}/emitir.'
+  - name: Dashboard
+    description: 'Estadísticas para gráficos y facturas cercanas (mapas/GPS).'
+  - name: Notas y tipos especiales
+    description: 'Notas de crédito (34) y débito (33) sobre una factura, tipos 44/45 y consulta de estado DGII.'
+  - name: Archivos y multimedia
+    description: 'Foto de perfil, adjuntos (cámara/galería, firma), compartir PDF y verificar facturas por QR.'
+  - name: Mi empresa
+    description: 'Datos y logo que el usuario imprime en sus facturas y proformas. Sin configurar se usan su nombre y correo, con un logo por defecto (carita triste).'
+  - name: Catálogos y utilidades
+    description: 'Datos para llenar formularios (dropdowns), tasas de cambio y cálculo de totales.'
+  - name: Consultas DGII
+  - name: Noticias y videos
+  - name: Foro
+paths:
+  /usuarios:
+    post:
+      tags: [Usuarios y sesión]
+      summary: Crear usuario
+      description: 'Auth: **matrícula**. Los usuarios pertenecen a la matrícula del estudiante (el mismo correo puede existir en otra matrícula).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [correo, nombre, apellido, clave]
+              properties:
+                correo: {type: string, example: juan@correo.com}
+                nombre: {type: string, example: Juan}
+                apellido: {type: string, example: Pérez}
+                clave: {type: string, example: secreto123, minLength: 6}
+      responses:
+        '201':
+          description: Usuario creado
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, usuario: {$ref: '#/components/schemas/Usuario'}}}}}
+        '409': {description: El correo ya existe}
+        '401': {$ref: '#/components/responses/NoAutorizado'}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /auth/reset:
+    post:
+      tags: [Usuarios y sesión]
+      summary: Resetear clave
+      description: 'Auth: **matrícula**. Si el correo existe, genera y **devuelve** una clave temporal (1 hora, un solo uso). Al iniciar sesión con ella, `debe_cambiar_clave` vendrá en `true` y se debe llamar `/auth/cambiar-clave`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [correo], properties: {correo: {type: string, example: juan@correo.com}}}
+      responses:
+        '200':
+          description: Clave temporal generada
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, clave_temporal: {type: string, example: Xy7kP2qa}}}}}
+        '404': {description: Correo no registrado}
+  /auth/login:
+    post:
+      tags: [Usuarios y sesión]
+      summary: Iniciar sesión
+      description: 'Auth: **matrícula**. Devuelve el `token` de sesión que reemplaza a la matrícula en el header `Authorization`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [correo, clave]
+              properties:
+                correo: {type: string, example: juan@correo.com}
+                clave: {type: string, example: secreto123}
+      responses:
+        '200':
+          description: Sesión iniciada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  mensaje: {type: string}
+                  token: {type: string, example: 20240000.9f8e7d6c5b4a39281706f5e4d3c2b1a098765432}
+                  expira: {type: string, format: date-time}
+                  debe_cambiar_clave: {type: boolean}
+                  usuario: {$ref: '#/components/schemas/Usuario'}
+        '401': {description: Correo o clave incorrectos}
+  /auth/me:
+    get:
+      tags: [Usuarios y sesión]
+      summary: Usuario de la sesión actual
+      description: 'Auth: **token de sesión**.'
+      responses:
+        '200': {description: Datos del usuario}
+        '401': {$ref: '#/components/responses/NoAutorizado'}
+  /auth/cambiar-clave:
+    post:
+      tags: [Usuarios y sesión]
+      summary: Cambiar clave
+      description: 'Auth: **token de sesión**. `actual` no se exige si la sesión se abrió con una clave temporal.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nueva]
+              properties:
+                actual: {type: string}
+                nueva: {type: string, minLength: 6}
+      responses:
+        '200': {description: Clave actualizada}
+        '401': {$ref: '#/components/responses/NoAutorizado'}
+  /auth/logout:
+    post:
+      tags: [Usuarios y sesión]
+      summary: Cerrar sesión
+      description: 'Auth: **token de sesión**. Invalida el token y devuelve el aviso de cierre.'
+      responses:
+        '200':
+          description: Sesión cerrada
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string, example: 'Sesión cerrada. Hasta luego, Juan.'}, cerrado: {type: string, format: date-time}}}}}
+  /facturas:
+    post:
+      tags: [Facturas]
+      summary: Crear factura (e-CF 31 o 32)
+      description: |
+        Auth: **token de sesión**. Genera el XML, lo firma con el certificado de la empresa, lo envía a DGII TesteCF
+        y genera el PDF con QR. `latitud` y `longitud` son obligatorias.
+        - **31** Crédito Fiscal: requiere `rnc_receptor` y `razon_social_receptor`.
+        - **32** Consumo: receptor opcional (menor a RD$250,000 se envía como resumen RFCE).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FacturaNueva'}
+            examples:
+              credito_fiscal:
+                summary: Factura 31
+                value:
+                  tipo_ecf: '31'
+                  rnc_receptor: '131880681'
+                  razon_social_receptor: EMPRESA EJEMPLO SRL
+                  latitud: 18.4861
+                  longitud: -69.9312
+                  items:
+                    - {descripcion: Servicio de desarrollo, cantidad: 1, precio_unitario: 5000, tasa_itbis: 18, bien_servicio: 2}
+              consumo:
+                summary: Factura 32
+                value:
+                  tipo_ecf: '32'
+                  latitud: 18.4861
+                  longitud: -69.9312
+                  items:
+                    - {descripcion: Refresco, cantidad: 2, precio_unitario: 50, tasa_itbis: 18}
+                    - {descripcion: Pan, cantidad: 1, precio_unitario: 25, tasa_itbis: 0}
+              con_catalogo:
+                summary: Factura 31 usando cliente_id y producto_id
+                value:
+                  tipo_ecf: '31'
+                  cliente_id: ID_DEL_CLIENTE
+                  latitud: 18.4861
+                  longitud: -69.9312
+                  items:
+                    - {producto_id: ID_DEL_PRODUCTO, cantidad: 3}
+              regimen_especial:
+                summary: Factura 44 (zona franca, exenta)
+                value:
+                  tipo_ecf: '44'
+                  rnc_receptor: '131880681'
+                  razon_social_receptor: EMPRESA ZONA FRANCA SRL
+                  latitud: 18.4861
+                  longitud: -69.9312
+                  items:
+                    - {descripcion: Servicio de consultoría, cantidad: 1, precio_unitario: 5000, tasa_itbis: 0, bien_servicio: 2}
+              gubernamental:
+                summary: Factura 45 (entidad del Estado)
+                value:
+                  tipo_ecf: '45'
+                  rnc_receptor: '401000000'
+                  razon_social_receptor: MINISTERIO DE EJEMPLO
+                  latitud: 18.4861
+                  longitud: -69.9312
+                  items:
+                    - {descripcion: Mantenimiento de equipos, cantidad: 1, precio_unitario: 3000, tasa_itbis: 18, bien_servicio: 2}
+      responses:
+        '429': {$ref: '#/components/responses/LimiteExcedido'}
+        '201':
+          description: Factura emitida (revise estado_dgii)
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, factura: {$ref: '#/components/schemas/Factura'}}}}}
+        '401': {$ref: '#/components/responses/NoAutorizado'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '502': {description: Error comunicando con DGII}
+        '503': {description: El profesor aún no ha configurado la empresa/certificado}
+    get:
+      tags: [Facturas]
+      summary: Mis facturas
+      description: 'Auth: **token de sesión**. Solo las facturas del usuario logueado, con su ubicación.'
+      parameters:
+        - {name: tipo_ecf, in: query, schema: {type: string, enum: ['31', '32', '33', '34', '44', '45']}}
+        - {name: pagina, in: query, schema: {type: integer, default: 1}}
+        - {name: por_pagina, in: query, schema: {type: integer, default: 50, maximum: 100}}
+      responses:
+        '200':
+          description: Lista
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, total: {type: integer}, pagina: {type: integer}, facturas: {type: array, items: {$ref: '#/components/schemas/Factura'}}}}}}
+  /facturas/{id}:
+    get:
+      tags: [Facturas]
+      summary: Consultar factura (JSON)
+      description: 'Auth: **token de sesión**. Si estaba `enviado`, consulta el estado en DGII y lo actualiza.'
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Factura
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, factura: {$ref: '#/components/schemas/Factura'}}}}}
+        '404': {description: No encontrada (o no es del usuario)}
+  /facturas/{id}/pdf:
+    get:
+      tags: [Facturas]
+      summary: PDF de la factura con QR
+      description: 'Auth: **token de sesión**. Devuelve `application/pdf`: representación impresa del e-CF (generada al momento desde el XML firmado) con el encabezado de **Mi empresa** (o los datos del usuario y el logo por defecto), el RNC real de pruebas, QR, código de seguridad y, al pie, la **matrícula** desde la que se emitió.'
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: PDF
+          content: {application/pdf: {schema: {type: string, format: binary}}}
+        '404': {description: No encontrada}
+  /clientes:
+    get:
+      tags: [Clientes]
+      summary: Listar clientes
+      description: 'Auth: **token de sesión**. Paginado y con búsqueda.'
+      parameters:
+        - {name: q, in: query, description: 'Busca en nombre, nombre comercial, RNC o correo', schema: {type: string}}
+        - {name: orden, in: query, schema: {type: string, enum: [nombre, creado, actualizado], default: nombre}}
+        - {name: pagina, in: query, schema: {type: integer, default: 1}}
+        - {name: por_pagina, in: query, schema: {type: integer, default: 20, maximum: 100}}
+      responses:
+        '200':
+          description: Lista
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, total: {type: integer}, pagina: {type: integer}, por_pagina: {type: integer}, clientes: {type: array, items: {$ref: '#/components/schemas/Cliente'}}}}}}
+        '401': {$ref: '#/components/responses/NoAutorizado'}
+    post:
+      tags: [Clientes]
+      summary: Crear cliente
+      description: 'Auth: **token de sesión**.'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ClienteNuevo'}}}
+      responses:
+        '201':
+          description: Creado
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, cliente: {$ref: '#/components/schemas/Cliente'}}}}}
+        '409': {description: Duplicado o límite alcanzado}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /clientes/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Clientes]
+      summary: Ver cliente
+      responses:
+        '200': {description: OK}
+        '404': {description: No encontrado (o no es del usuario)}
+    put:
+      tags: [Clientes]
+      summary: Modificar cliente (solo los campos enviados)
+      description: 'También acepta **PATCH**.'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ClienteNuevo'}}}
+      responses:
+        '200': {description: Actualizado}
+        '404': {description: No encontrado}
+        '422': {$ref: '#/components/responses/Validacion'}
+    delete:
+      tags: [Clientes]
+      summary: Eliminar cliente
+      responses:
+        '200': {description: Eliminado}
+        '404': {description: No encontrado}
+  /productos:
+    get:
+      tags: [Productos]
+      summary: Listar productos
+      description: 'Auth: **token de sesión**. Paginado y con búsqueda.'
+      parameters:
+        - {name: q, in: query, description: 'Busca en nombre, código o descripción', schema: {type: string}}
+        - {name: categoria, in: query, schema: {type: string}}
+        - {name: tipo, in: query, description: 'Solo productos o solo servicios (equivale a bien_servicio=1|2)', schema: {type: string, enum: [producto, servicio]}}
+        - {name: activo, in: query, schema: {type: boolean}}
+        - {name: orden, in: query, schema: {type: string, enum: [nombre, precio, '-precio', creado], default: nombre}}
+        - {name: pagina, in: query, schema: {type: integer, default: 1}}
+        - {name: por_pagina, in: query, schema: {type: integer, default: 20, maximum: 100}}
+      responses:
+        '200':
+          description: Lista
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, total: {type: integer}, pagina: {type: integer}, por_pagina: {type: integer}, categorias: {type: array, items: {type: string}}, productos: {type: array, items: {$ref: '#/components/schemas/Producto'}}}}}}
+        '401': {$ref: '#/components/responses/NoAutorizado'}
+    post:
+      tags: [Productos]
+      summary: Crear producto
+      description: 'Auth: **token de sesión**.'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ProductoNuevo'}}}
+      responses:
+        '201':
+          description: Creado
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, producto: {$ref: '#/components/schemas/Producto'}}}}}
+        '409': {description: Duplicado o límite alcanzado}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /productos/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Productos]
+      summary: Ver producto
+      responses:
+        '200': {description: OK}
+        '404': {description: No encontrado (o no es del usuario)}
+    put:
+      tags: [Productos]
+      summary: Modificar producto (solo los campos enviados)
+      description: 'También acepta **PATCH**.'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ProductoNuevo'}}}
+      responses:
+        '200': {description: Actualizado}
+        '404': {description: No encontrado}
+        '422': {$ref: '#/components/responses/Validacion'}
+    delete:
+      tags: [Productos]
+      summary: Eliminar producto
+      responses:
+        '200': {description: Eliminado}
+        '404': {description: No encontrado}
+  /borradores:
+    get:
+      tags: [Borradores]
+      summary: Listar borradores
+      description: 'Auth: **token de sesión**. Paginado y con búsqueda.'
+      parameters:
+        - {name: pagina, in: query, schema: {type: integer, default: 1}}
+        - {name: por_pagina, in: query, schema: {type: integer, default: 20, maximum: 100}}
+      responses:
+        '200':
+          description: Lista
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, total: {type: integer}, pagina: {type: integer}, por_pagina: {type: integer}, borradores: {type: array, items: {$ref: '#/components/schemas/Borrador'}}}}}}
+        '401': {$ref: '#/components/responses/NoAutorizado'}
+    post:
+      tags: [Borradores]
+      summary: Crear borrador
+      description: 'Auth: **token de sesión**.'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BorradorNuevo'}}}
+      responses:
+        '201':
+          description: Creado
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, borrador: {$ref: '#/components/schemas/Borrador'}}}}}
+        '409': {description: Duplicado o límite alcanzado}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /borradores/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Borradores]
+      summary: Ver borrador
+      responses:
+        '200': {description: OK}
+        '404': {description: No encontrado (o no es del usuario)}
+    put:
+      tags: [Borradores]
+      summary: Modificar borrador (solo los campos enviados)
+      description: 'También acepta **PATCH**.'
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BorradorNuevo'}}}
+      responses:
+        '200': {description: Actualizado}
+        '404': {description: No encontrado}
+        '422': {$ref: '#/components/responses/Validacion'}
+    delete:
+      tags: [Borradores]
+      summary: Eliminar borrador
+      responses:
+        '200': {description: Eliminado}
+        '404': {description: No encontrado}
+  /borradores/{id}/emitir:
+    post:
+      tags: [Borradores]
+      summary: Emitir borrador como factura en DGII TesteCF
+      description: |
+        Auth: **token de sesión**. Emite el borrador (igual que POST /facturas) y lo elimina.
+        Puede enviar `latitud`/`longitud` del momento de emitir (tienen prioridad sobre las del borrador).
+        Si DGII rechaza la factura, el borrador **se conserva** para corregirlo. Reintentar no duplica la factura.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {latitud: {type: number, example: 18.4861}, longitud: {type: number, example: -69.9312}}}
+      responses:
+        '429': {$ref: '#/components/responses/LimiteExcedido'}
+        '201':
+          description: Emitida
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, factura: {$ref: '#/components/schemas/Factura'}}}}}
+        '404': {description: Borrador no encontrado}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /borradores/{id}/pdf:
+    get:
+      tags: [Borradores]
+      summary: Imprimir el borrador como proforma (PDF)
+      description: |
+        Auth: **token de sesión**. Genera una **proforma / cotización** en PDF con el encabezado de **Mi empresa**, el cliente,
+        los items y los totales del borrador. **No es un e-CF**: no tiene NCF ni QR, lleva marca de agua "PROFORMA",
+        validez de 15 días, la leyenda "Documento sin valor fiscal" y la matrícula al pie. No consume secuencias ni llama a la DGII.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: PDF de la proforma
+          content: {application/pdf: {schema: {type: string, format: binary}}}
+        '404': {description: Borrador no encontrado (o no es del usuario)}
+        '422': {description: 'El borrador no tiene items válidos (BORRADOR_INCOMPLETO)'}
+  /facturas/calcular:
+    post:
+      tags: [Catálogos y utilidades]
+      summary: Calcular totales sin emitir
+      description: |
+        Auth: **matrícula** o token. Devuelve subtotal, ITBIS por tasa, total y avisos de validación,
+        para mostrar el resumen antes de emitir. No toca DGII ni consume NCF.
+        `cliente_id` y `producto_id` requieren token de sesión. `moneda` (USD, EUR…) agrega el total convertido.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                tipo_ecf: {type: string, enum: ['31', '32'], default: '32'}
+                rnc_receptor: {type: string}
+                cliente_id: {type: string}
+                moneda: {type: string, example: USD}
+                items: {type: array, items: {$ref: '#/components/schemas/Item'}}
+            example:
+              tipo_ecf: '32'
+              moneda: USD
+              items:
+                - {descripcion: Hamburguesa, cantidad: 2, precio_unitario: 350, tasa_itbis: 18}
+                - {descripcion: Agua, cantidad: 1, precio_unitario: 40, tasa_itbis: 0, descuento: 5}
+      responses:
+        '200':
+          description: Cálculo
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, calculo: {$ref: '#/components/schemas/Calculo'}}}}}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /facturas/cercanas:
+    get:
+      tags: [Dashboard]
+      summary: Mis facturas cercanas a un punto
+      description: 'Auth: **token de sesión**. Ordenadas por distancia; cada una trae `distancia_km`.'
+      parameters:
+        - {name: latitud, in: query, required: true, schema: {type: number, example: 18.4861}}
+        - {name: longitud, in: query, required: true, schema: {type: number, example: -69.9312}}
+        - {name: km, in: query, description: 'Radio en km (máx. 500)', schema: {type: number, default: 5}}
+        - {name: limite, in: query, schema: {type: integer, default: 50, maximum: 100}}
+      responses:
+        '200':
+          description: Lista
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, centro: {type: object}, km: {type: number}, total: {type: integer}, facturas: {type: array, items: {allOf: [{$ref: '#/components/schemas/Factura'}, {type: object, properties: {distancia_km: {type: number}}}]}}}}}}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /estadisticas:
+    get:
+      tags: [Dashboard]
+      summary: Estadísticas para gráficos
+      description: |
+        Auth: **token de sesión**. Totales del usuario logueado (excluye rechazadas):
+        resumen, por estado, por tipo, por forma de pago, serie diaria (últimos 30 días por defecto, con ceros),
+        serie mensual (últimos 12 meses), top 5 clientes y top 5 productos.
+      parameters:
+        - {name: desde, in: query, description: YYYY-MM-DD, schema: {type: string, format: date}}
+        - {name: hasta, in: query, description: 'YYYY-MM-DD (por defecto hoy)', schema: {type: string, format: date}}
+      responses:
+        '200':
+          description: Estadísticas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  rango: {type: object, properties: {desde: {type: string, nullable: true}, hasta: {type: string}}}
+                  resumen: {type: object, properties: {facturas: {type: integer}, total: {type: number}, itbis: {type: number}, promedio: {type: number}, factura_mayor: {type: number}, clientes: {type: integer}, productos: {type: integer}, borradores: {type: integer}}}
+                  por_estado: {type: object, additionalProperties: {type: integer}, example: {enviado: 0, aceptado: 5, aceptado_obs: 1, rechazado: 2}}
+                  por_tipo: {type: array, items: {type: object, properties: {tipo_ecf: {type: string}, nombre: {type: string}, cantidad: {type: integer}, total: {type: number}, itbis: {type: number}}}}
+                  por_forma_pago: {type: array, items: {type: object}}
+                  por_dia: {type: array, items: {type: object, properties: {periodo: {type: string, example: '2026-11-23'}, cantidad: {type: integer}, total: {type: number}, itbis: {type: number}}}}
+                  por_mes: {type: array, items: {type: object, properties: {periodo: {type: string, example: '2026-11'}, cantidad: {type: integer}, total: {type: number}, itbis: {type: number}}}}
+                  top_clientes: {type: array, items: {type: object, properties: {rnc: {type: string, nullable: true}, nombre: {type: string}, cantidad: {type: integer}, total: {type: number}}}}
+                  top_productos: {type: array, items: {type: object, properties: {descripcion: {type: string}, cantidad: {type: number}, veces: {type: integer}, total: {type: number}}}}
+  /catalogos:
+    get:
+      tags: [Catálogos y utilidades]
+      summary: Todos los catálogos
+      description: 'Auth: **matrícula** o token. Listas `[{codigo, nombre}]` para dropdowns: tipos_ecf, formas_pago, tipos_pago, tasas_itbis, bien_servicio, unidades_medida, estados_dgii, provincias, municipios, monedas.'
+      responses:
+        '200': {description: Catálogos}
+  /catalogos/{nombre}:
+    get:
+      tags: [Catálogos y utilidades]
+      summary: Un catálogo
+      description: 'Auth: **matrícula** o token. `municipios` acepta `?provincia=320000`. Incluye el municipio cabecera de cada provincia y los de la provincia Santo Domingo.'
+      parameters:
+        - {name: nombre, in: path, required: true, schema: {type: string, enum: [tipos_ecf, formas_pago, tipos_pago, tasas_itbis, bien_servicio, unidades_medida, estados_dgii, provincias, municipios, monedas]}}
+        - {name: provincia, in: query, description: Solo para municipios, schema: {type: string, example: '320000'}}
+      responses:
+        '200':
+          description: Catálogo
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, catalogo: {type: string}, total: {type: integer}, items: {type: array, items: {type: object, properties: {codigo: {type: string}, nombre: {type: string}}}}}}}}
+        '404': {description: Catálogo no existe}
+  /tasas:
+    get:
+      tags: [Catálogos y utilidades]
+      summary: Tasas de cambio y conversión
+      description: |
+        Auth: **matrícula** o token. Tasas referenciales contra el peso dominicano (fuente open.er-api.com,
+        se actualiza cada 6 h; **no** es la tasa oficial del Banco Central).
+        Con `monto` convierte entre dos monedas.
+      parameters:
+        - {name: monto, in: query, schema: {type: number, example: 100}}
+        - {name: de, in: query, schema: {type: string, default: USD}}
+        - {name: a, in: query, schema: {type: string, default: DOP}}
+      responses:
+        '200':
+          description: Tasas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  base: {type: string, example: DOP}
+                  actualizado: {type: string, format: date-time}
+                  fuente: {type: string}
+                  tasas: {type: array, items: {type: object, properties: {moneda: {type: string, example: USD}, nombre: {type: string}, dop_por_unidad: {type: number, example: 60.04}, unidad_por_dop: {type: number}}}}
+                  conversion: {type: object, properties: {monto: {type: number}, de: {type: string}, a: {type: string}, resultado: {type: number}, tasa: {type: number}}}
+  /auth/me/foto:
+    post:
+      tags: [Archivos y multimedia]
+      summary: Subir foto de perfil
+      description: |
+        Auth: **token de sesión**. Envíe la imagen como **multipart/form-data** en el campo `foto`
+        (o como JSON `{"imagen_base64": "..."}`). JPG, PNG o WebP, máx. 6 MB.
+        Se reduce a 512 px y se quitan los metadatos (EXIF/GPS). Devuelve `foto_url` pública
+        (sin header), que también aparece en `GET /auth/me` y en el foro (`autor_foto_url`).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {type: object, required: [foto], properties: {foto: {type: string, format: binary}}}
+          application/json:
+            schema: {type: object, required: [imagen_base64], properties: {imagen_base64: {type: string, description: 'Base64 (puede incluir el prefijo data:image/png;base64,)'}}}
+      responses:
+        '201':
+          description: Foto guardada
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, foto_url: {type: string}, ancho: {type: integer}, alto: {type: integer}}}}}
+        '413': {description: La imagen supera 6 MB}
+        '422': {description: 'No es JPG/PNG/WebP o falta el archivo'}
+    delete:
+      tags: [Archivos y multimedia]
+      summary: Eliminar foto de perfil
+      responses:
+        '200': {description: Eliminada}
+        '404': {description: El usuario no tiene foto}
+  /facturas/{id}/adjuntos:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Archivos y multimedia]
+      summary: Listar adjuntos de una factura
+      description: 'Auth: **token de sesión**.'
+      responses:
+        '200':
+          description: Adjuntos
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, factura_id: {type: string}, ncf: {type: string}, adjuntos: {type: array, items: {$ref: '#/components/schemas/Adjunto'}}}}}}
+    post:
+      tags: [Archivos y multimedia]
+      summary: Adjuntar foto a la factura (recibo, firma del cliente…)
+      description: |
+        Auth: **token de sesión**. Multipart: `archivo` (JPG/PNG/WebP, máx. 6 MB; también acepta `imagen_base64` en JSON),
+        `categoria` (recibo, firma, foto, otro) y `descripcion`. Máximo 5 por factura.
+        Se reduce a 1600 px; los PNG conservan la transparencia (ideal para firmas dibujadas en pantalla).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archivo]
+              properties:
+                archivo: {type: string, format: binary}
+                categoria: {type: string, enum: [recibo, firma, foto, otro], default: otro}
+                descripcion: {type: string, example: Firma del cliente al recibir}
+          application/json:
+            schema:
+              type: object
+              required: [imagen_base64]
+              properties:
+                imagen_base64: {type: string}
+                categoria: {type: string, enum: [recibo, firma, foto, otro]}
+                descripcion: {type: string}
+      responses:
+        '201':
+          description: Guardado
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, adjunto: {$ref: '#/components/schemas/Adjunto'}}}}}
+        '409': {description: Ya tiene 5 adjuntos}
+        '413': {description: La imagen supera 6 MB}
+  /facturas/{id}/adjuntos/{adjunto_id}:
+    delete:
+      tags: [Archivos y multimedia]
+      summary: Eliminar adjunto
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: adjunto_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Eliminado}
+        '404': {description: No encontrado}
+  /facturas/{id}/compartir:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Archivos y multimedia]
+      summary: Crear link público temporal del PDF
+      description: |
+        Auth: **token de sesión**. Devuelve una `url` que abre el PDF **sin header** durante `horas` (1–168),
+        más `whatsapp_url` y `mailto_url` listos para abrir desde la app. Expirado → 410.
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {horas: {type: integer, default: 24, minimum: 1, maximum: 168}}}
+      responses:
+        '201':
+          description: Link creado
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, url: {type: string}, expira: {type: string, format: date-time}, horas: {type: integer}, whatsapp_url: {type: string}, mailto_url: {type: string}}}}}
+    delete:
+      tags: [Archivos y multimedia]
+      summary: Revocar todos los links compartidos de la factura
+      responses:
+        '200': {description: Revocados}
+  /archivos/{token}:
+    get:
+      tags: [Archivos y multimedia]
+      summary: Descargar archivo público (foto, adjunto o PDF compartido)
+      description: '**Sin autenticación.** Es la URL que devuelven `foto_url`, `adjuntos[].url` y `/compartir`.'
+      security: []
+      parameters:
+        - {name: token, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Archivo
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            application/pdf: {schema: {type: string, format: binary}}
+        '404': {description: No existe o fue revocado}
+        '410': {description: Link expirado}
+  /facturas/verificar:
+    get:
+      tags: [Archivos y multimedia]
+      summary: Verificar factura escaneando su QR
+      description: |
+        Auth: **matrícula** o token. Envíe en `qr` el texto completo leído del código QR del PDF
+        (URL de consulta de la DGII), o solo `ncf`. Compara RNC emisor, monto, fecha y código de seguridad
+        con la factura emitida y responde `valida`. Funciona con facturas de cualquier compañero
+        (solo datos públicos del timbre); `es_mia` indica si es del usuario logueado.
+      parameters:
+        - {name: qr, in: query, schema: {type: string, example: 'https://ecf.dgii.gov.do/testecf/ConsultaTimbre?RncEmisor=130000000&RncComprador=131880681&ENCF=E310000000001&FechaEmision=23-11-2026&MontoTotal=2360.00&FechaFirma=23-11-2026%2000:50:00&CodigoSeguridad=AbC123'}}
+        - {name: ncf, in: query, schema: {type: string, example: E310000000001}}
+      responses:
+        '200':
+          description: Resultado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  ncf: {type: string}
+                  encontrada: {type: boolean}
+                  valida: {type: boolean}
+                  mensaje: {type: string}
+                  coincidencias: {type: object, properties: {rnc_emisor: {type: boolean}, monto_total: {type: boolean}, codigo_seguridad: {type: boolean}, fecha_emision: {type: boolean}}}
+                  es_mia: {type: boolean}
+                  consulta_dgii_url: {type: string}
+                  factura: {type: object}
+        '422': {description: QR inválido o que no es de la DGII}
+  /facturas/{id}/nota-credito:
+    post:
+      tags: [Notas y tipos especiales]
+      summary: Emitir nota de crédito (e-CF 34) sobre una factura
+      description: |
+        Auth: **token de sesión**. Anula o rebaja una factura 31/32/44/45 aceptada (hasta 30 días después).
+        - `codigo_modificacion: 1` **Anulación total** — copia todos los items; la factura queda `anulada`.
+        - `3` **Corrección de montos** — envíe `items` con lo que se rebaja; no puede superar el `saldo`.
+        - `2` **Corrección de texto** — `items` con `precio_unitario: 0`.
+
+        El receptor se copia de la factura original. Si DGII rechaza la nota, el saldo se restaura.
+      parameters:
+        - {name: id, in: path, required: true, description: ID de la factura original, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotaNueva'}
+            examples:
+              anulacion:
+                summary: Anulación total (código 1)
+                value: {codigo_modificacion: 1, motivo: Factura emitida por error, latitud: 18.4861, longitud: -69.9312}
+              parcial:
+                summary: Devolución parcial (código 3)
+                value:
+                  codigo_modificacion: 3
+                  motivo: Devolución de 1 unidad
+                  latitud: 18.4861
+                  longitud: -69.9312
+                  items: [{descripcion: Devolución mouse inalámbrico, cantidad: 1, precio_unitario: 850, tasa_itbis: 18}]
+      responses:
+        '429': {$ref: '#/components/responses/LimiteExcedido'}
+        '201':
+          description: Nota emitida (revise nota.estado_dgii)
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, nota: {$ref: '#/components/schemas/Factura'}, factura_original: {$ref: '#/components/schemas/Factura'}}}}}
+        '409': {description: 'La factura ya está anulada, o ya tiene notas (use código 3)'}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /facturas/{id}/nota-debito:
+    post:
+      tags: [Notas y tipos especiales]
+      summary: Emitir nota de débito (e-CF 33) sobre una factura
+      description: |
+        Auth: **token de sesión**. Aumenta el monto de una factura (intereses, cargos por mora, diferencia de precio).
+        `items` obligatorios; `codigo_modificacion` 3 (por defecto) o 2.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotaNueva'}
+            example:
+              motivo: Recargo por pago tardío
+              latitud: 18.4861
+              longitud: -69.9312
+              items: [{descripcion: Recargo por mora, cantidad: 1, precio_unitario: 100, tasa_itbis: 18, bien_servicio: 2}]
+      responses:
+        '429': {$ref: '#/components/responses/LimiteExcedido'}
+        '201':
+          description: Nota emitida
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, nota: {$ref: '#/components/schemas/Factura'}}}}}
+        '422': {$ref: '#/components/responses/Validacion'}
+  /facturas/{id}/estado:
+    get:
+      tags: [Notas y tipos especiales]
+      summary: Consultar estado en DGII (polling)
+      description: |
+        Auth: **token de sesión**. Consulta el TrackId en DGII TesteCF y actualiza la factura.
+        Las 31/33/34/44/45 quedan primero `enviado`: llame este endpoint cada pocos segundos hasta `es_final: true`.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Estado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  ncf: {type: string}
+                  track_id: {type: string, nullable: true}
+                  estado_dgii: {type: string, enum: [enviado, aceptado, aceptado_obs, rechazado]}
+                  nombre_estado: {type: string}
+                  cambio: {type: boolean, description: true si cambió en esta consulta}
+                  es_final: {type: boolean}
+                  mensaje_dgii: {type: string, nullable: true}
+                  consultado_en: {type: string, format: date-time}
+                  sugerencia: {type: string, nullable: true}
+  /empresa:
+    get:
+      tags: [Mi empresa]
+      summary: Ver mi empresa (lo que se imprime en los PDF)
+      description: 'Auth: **token de sesión**. Devuelve los datos efectivos: si no está configurada, el nombre y correo del usuario.'
+      responses:
+        '200':
+          description: Empresa
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, empresa: {$ref: '#/components/schemas/MiEmpresa'}}}}}
+    put:
+      tags: [Mi empresa]
+      summary: Configurar mi empresa (parcial; también PATCH)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/MiEmpresaCambios'}}}
+      responses:
+        '200':
+          description: Guardada
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, mensaje: {type: string}, empresa: {$ref: '#/components/schemas/MiEmpresa'}}}}}
+        '422': {$ref: '#/components/responses/Validacion'}
+    delete:
+      tags: [Mi empresa]
+      summary: Restablecer (volver a imprimir los datos del usuario)
+      description: Borra los datos de la empresa; el logo se conserva.
+      responses:
+        '200': {description: Restablecida}
+  /empresa/logo:
+    post:
+      tags: [Mi empresa]
+      summary: Subir el logo de la empresa
+      description: |
+        Auth: **token de sesión**. Multipart campo `logo` (o JSON `imagen_base64`). JPG, PNG o WebP, máx. 6 MB.
+        Se **reduce a 400 px** y se re-codifica (JPEG, o PNG si tiene transparencia): normalmente pesa pocos KB.
+        Reemplaza el logo anterior. Aparece en el encabezado de facturas y proformas.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {type: object, required: [logo], properties: {logo: {type: string, format: binary}}}
+          application/json:
+            schema: {type: object, required: [imagen_base64], properties: {imagen_base64: {type: string}}}
+      responses:
+        '201':
+          description: Logo guardado
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, logo_url: {type: string}, ancho: {type: integer}, alto: {type: integer}, bytes: {type: integer}, formato: {type: string}}}}}
+        '413': {description: La imagen supera 6 MB}
+        '422': {description: No es JPG/PNG/WebP}
+        '429': {$ref: '#/components/responses/LimiteExcedido'}
+    delete:
+      tags: [Mi empresa]
+      summary: Quitar el logo (vuelve el logo por defecto)
+      responses:
+        '200': {description: Eliminado}
+        '404': {description: No tenía logo}
+  /empresa/logo-por-defecto:
+    get:
+      tags: [Mi empresa]
+      summary: Logo por defecto (carita triste, PNG)
+      security: []
+      responses:
+        '200':
+          description: PNG
+          content: {image/png: {schema: {type: string, format: binary}}}
+  /rnc/{rnc}:
+    get:
+      tags: [Consultas DGII]
+      summary: Consulta RNC
+      description: 'Auth: **matrícula**. Consulta en línea en DGII.'
+      parameters:
+        - {name: rnc, in: path, required: true, schema: {type: string, example: '131880681'}}
+      responses:
+        '200':
+          description: Contribuyente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  contribuyente:
+                    type: object
+                    properties:
+                      rnc: {type: string}
+                      nombre: {type: string}
+                      nombre_comercial: {type: string}
+                      categoria: {type: string}
+                      regimen_pagos: {type: string}
+                      estado: {type: string}
+                      actividad_economica: {type: string}
+                      facturador_electronico: {type: string, nullable: true}
+        '404': {description: No encontrado}
+  /noticias:
+    get:
+      tags: [Noticias y videos]
+      summary: Noticias de facturación electrónica
+      description: 'Auth: **matrícula**. Fuente remolacha.net. Título, descripción e imagen en texto limpio (sin HTML). Para el contenido completo use `/noticias/{id}`.'
+      parameters:
+        - {name: pagina, in: query, schema: {type: integer, default: 1}}
+        - {name: por_pagina, in: query, schema: {type: integer, default: 10}}
+      responses:
+        '200':
+          description: Lista
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  total: {type: integer}
+                  pagina: {type: integer}
+                  noticias:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer}
+                        titulo: {type: string}
+                        descripcion: {type: string}
+                        imagen: {type: string, nullable: true}
+                        fecha: {type: string}
+                        url: {type: string}
+  /noticias/{id}:
+    get:
+      tags: [Noticias y videos]
+      summary: Detalle de noticia
+      description: 'Auth: **matrícula**. Incluye `contenido` en texto limpio.'
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200': {description: Noticia}
+        '404': {description: No encontrada}
+  /videos:
+    get:
+      tags: [Noticias y videos]
+      summary: Videos de facturación electrónica
+      description: 'Auth: **matrícula**.'
+      responses:
+        '200':
+          description: Lista
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: {type: boolean}
+                  videos:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        nombre: {type: string}
+                        codigo_youtube: {type: string, example: oPc71x6FSCE}
+                        url: {type: string}
+                        embed: {type: string}
+                        miniatura: {type: string, example: 'https://img.youtube.com/vi/oPc71x6FSCE/hqdefault.jpg'}
+  /foro/preguntas:
+    get:
+      tags: [Foro]
+      summary: Listar preguntas de la comunidad
+      description: 'Auth: **matrícula**. Por defecto muestra todas las preguntas de todos los estudiantes. `alcance=matricula` filtra solo las de su app.'
+      parameters:
+        - {name: buscar, in: query, schema: {type: string}}
+        - {name: alcance, in: query, schema: {type: string, enum: [todos, matricula]}}
+        - {name: pagina, in: query, schema: {type: integer, default: 1}}
+      responses:
+        '200':
+          description: Lista
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, total: {type: integer}, preguntas: {type: array, items: {$ref: '#/components/schemas/Pregunta'}}}}}}
+    post:
+      tags: [Foro]
+      summary: Crear pregunta
+      description: 'Auth: **token de sesión**.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [titulo, contenido]
+              properties:
+                titulo: {type: string, example: '¿Qué diferencia hay entre e-CF 31 y 32?'}
+                contenido: {type: string, example: No entiendo cuándo debo pedir RNC al cliente.}
+      responses:
+        '201': {description: Pregunta creada}
+  /foro/preguntas/{id}:
+    get:
+      tags: [Foro]
+      summary: Ver pregunta con respuestas
+      description: 'Auth: **matrícula**.'
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Pregunta
+          content: {application/json: {schema: {type: object, properties: {ok: {type: boolean}, pregunta: {$ref: '#/components/schemas/Pregunta'}}}}}
+  /foro/preguntas/{id}/respuestas:
+    post:
+      tags: [Foro]
+      summary: Responder pregunta
+      description: 'Auth: **token de sesión**.'
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [contenido], properties: {contenido: {type: string, example: 'La 31 es para empresas con RNC que necesitan crédito fiscal.'}}}
+      responses:
+        '201': {description: Respuesta publicada}

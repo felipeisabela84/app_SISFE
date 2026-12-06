@@ -28,6 +28,8 @@ class MiApp extends StatelessWidget {
       title: 'Facturación',
       navigatorKey: navigatorKey,
       theme: AppTheme.claro,
+      darkTheme: AppTheme.oscuro,
+      themeMode: ThemeMode.system,
       debugShowCheckedModeBanner: false,
       home: const _Inicio(),
     );
