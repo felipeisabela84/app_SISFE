@@ -14,6 +14,8 @@ import '../features/comunidad/noticias_screen.dart';
 import '../features/comunidad/videos_screen.dart';
 import '../features/comunidad/foro_screen.dart';
 import '../features/camara/perfil_screen.dart';
+import '../features/camara/verificar_screen.dart';
+import '../features/camara/notas_screen.dart';
 
 class _Modulo {
   final String titulo;
@@ -42,6 +44,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _Modulo('Noticias', Icons.newspaper, NoticiasScreen()),
     _Modulo('Videos', Icons.video_library, VideosScreen()),
     _Modulo('Foro', Icons.forum, ForoScreen()),
+    _Modulo('Verificar QR', Icons.qr_code_scanner, VerificarScreen()),
+    _Modulo('Mis notas', Icons.note_alt, NotasScreen()),
     _Modulo('Perfil', Icons.person, PerfilScreen()),
   ];
 
