@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/widgets/ui_helpers.dart';
+import '../camara/verificar_screen.dart';
 import '../clientes_productos/clientes_screen.dart';
+import '../empresa/empresa_screen.dart';
 import '../emitir/emitir_screen.dart';
 import '../facturas/facturas_screen.dart';
 import 'estadisticas_model.dart';
@@ -162,7 +164,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        if (!_empresaConfigurada && widget.onIrA != null) ...[
+        if (!_empresaConfigurada) ...[
           _avisoEmpresa(context),
           const SizedBox(height: 12),
         ],
@@ -200,7 +202,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           style: TextStyle(color: esquema.onTertiaryContainer),
         ),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => widget.onIrA?.call(DestinoRapido.empresa),
+        onTap: () =>
+            _ir(DestinoRapido.empresa, 'Mi empresa', const EmpresaScreen()),
       ),
     );
   }
@@ -387,12 +390,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         icon: const Icon(Icons.people),
         label: const Text('Clientes'),
       ),
-      if (widget.onIrA != null)
-        OutlinedButton.icon(
-          onPressed: () => widget.onIrA!(DestinoRapido.verificar),
-          icon: const Icon(Icons.qr_code_scanner),
-          label: const Text('Verificar QR'),
+      OutlinedButton.icon(
+        onPressed: () => _ir(
+          DestinoRapido.verificar,
+          'Verificar QR',
+          const VerificarScreen(),
         ),
+        icon: const Icon(Icons.qr_code_scanner),
+        label: const Text('Verificar QR'),
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
