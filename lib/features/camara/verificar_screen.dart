@@ -3,6 +3,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/api_client.dart';
 import '../../core/widgets/ui_helpers.dart';
+import '../facturas/factura_detalle_screen.dart';
 
 /// Verificar una factura: escanea el QR del PDF con la cámara o escribe el
 /// e-NCF (`GET /facturas/verificar`).
@@ -194,6 +195,22 @@ class _VerificarScreenState extends State<VerificarScreen> {
               if (total is num) Text('Total: ${dinero(total)}'),
               if (factura['fecha_emision'] != null)
                 Text('Emitida: ${factura['fecha_emision']}'),
+              if (r['es_mia'] == true && factura['id'] != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => FacturaDetalleScreen(
+                          facturaId: factura['id'].toString(),
+                          ncf: r['ncf']?.toString() ?? '',
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.receipt_long),
+                    label: const Text('Abrir mi factura'),
+                  ),
+                ),
             ],
             if (coinc.isNotEmpty) ...[
               const Divider(height: 24),

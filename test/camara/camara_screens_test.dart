@@ -7,6 +7,7 @@ import 'package:app_sisfe/features/camara/notas_screen.dart';
 import 'package:app_sisfe/features/camara/notas_service.dart';
 import 'package:app_sisfe/features/camara/perfil_screen.dart';
 import 'package:app_sisfe/features/camara/verificar_screen.dart';
+import 'package:app_sisfe/features/facturas/factura_detalle_screen.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -340,6 +341,25 @@ void main() {
         expect(find.text('Factura válida'), findsOneWidget);
         expect(find.textContaining('EMPRESA EJEMPLO SRL'), findsOneWidget);
         expect(find.textContaining('2,360.00'), findsOneWidget);
+      }, api.cliente);
+    });
+
+    testWidgets('si la factura es mía, "Abrir mi factura" abre su detalle', (
+      tester,
+    ) async {
+      final api = _Api();
+      await http.runWithClient(() async {
+        await _montar(tester, const VerificarScreen());
+        await tester.enterText(find.byType(TextField), 'E310000000001');
+        await tester.tap(find.text('Verificar'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('Abrir mi factura'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Abrir mi factura'));
+        await tester.pumpAndSettle();
+        expect(find.byType(FacturaDetalleScreen), findsOneWidget);
+        expect(api.log.any((r) => r.url.path.endsWith('/facturas/F1')), isTrue);
       }, api.cliente);
     });
 
