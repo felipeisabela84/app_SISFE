@@ -16,6 +16,7 @@ import '../features/comunidad/foro_screen.dart';
 import '../features/camara/perfil_screen.dart';
 import '../features/camara/verificar_screen.dart';
 import '../features/camara/notas_screen.dart';
+import '../features/facturas/mapa_facturas_screen.dart';
 import '../features/herramientas/tasas_screen.dart';
 import '../features/empresa/empresa_screen.dart';
 
@@ -41,6 +42,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _Modulo('Inicio', Icons.dashboard, DashboardScreen()),
     _Modulo('Nueva factura', Icons.receipt_long, EmitirScreen()),
     _Modulo('Mis facturas', Icons.list_alt, FacturasScreen()),
+    _Modulo('Mapa de facturas', Icons.map, MapaFacturasScreen()),
     _Modulo('Clientes', Icons.people, ClientesScreen()),
     _Modulo('Productos', Icons.inventory_2, ProductosScreen()),
     _Modulo('Noticias', Icons.newspaper, NoticiasScreen()),

@@ -43,14 +43,13 @@ class _ResultadoFacturaScreenState extends State<ResultadoFacturaScreen> {
       if (!mounted) return;
       try {
         final data = await ApiClient.get('/facturas/$_id/estado');
-        debugPrint('ESTADO: $data'); // temporal: para ver la respuesta real
         if (!mounted) return;
         final estado = _campo(data, 'estado_dgii')?.toString();
         final mensaje = _campo(data, 'mensaje_dgii')?.toString();
         final marca = _campo(data, 'es_final');
         final fin = marca is bool
             ? marca
-            : const ['aceptado', 'rechazado', 'aceptado_condicional']
+            : const ['aceptado', 'rechazado', 'aceptado_obs']
                 .contains(estado);
         setState(() {
           if (estado != null) _estado = estado;

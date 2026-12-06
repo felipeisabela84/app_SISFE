@@ -6,6 +6,7 @@ import 'package:open_filex/open_filex.dart';
 
 import '../../core/api_client.dart';
 import '../../core/widgets/ui_helpers.dart';
+import 'factura_detalle_screen.dart';
 
 class FacturasScreen extends StatefulWidget {
   const FacturasScreen({super.key});
@@ -120,7 +121,7 @@ class _FacturasScreenState extends State<FacturasScreen> {
   Color _colorEstado(String estado) {
     switch (estado.toLowerCase()) {
       case 'aceptado':
-      case 'aceptado_condicional':
+      case 'aceptado_obs':
         return Colors.green;
       case 'rechazado':
         return Colors.red;
@@ -135,7 +136,7 @@ class _FacturasScreenState extends State<FacturasScreen> {
   IconData _iconoEstado(String estado) {
     switch (estado.toLowerCase()) {
       case 'aceptado':
-      case 'aceptado_condicional':
+      case 'aceptado_obs':
         return Icons.check_circle;
       case 'rechazado':
         return Icons.cancel;
@@ -193,7 +194,7 @@ class _FacturasScreenState extends State<FacturasScreen> {
       switch (_filtroEstado) {
         case 'aceptado':
           coincideEstado = estado == 'aceptado' ||
-              estado == 'aceptado_condicional';
+              estado == 'aceptado_obs';
           break;
         case 'rechazado':
           coincideEstado = estado == 'rechazado';
@@ -370,6 +371,27 @@ class _FacturasScreenState extends State<FacturasScreen> {
                           ? 'Descargando PDF...'
                           : 'Ver PDF',
                     ),
+                  ),
+                ),
+
+                const SizedBox(height: 10),
+
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      Navigator.of(this.context).push(
+                        MaterialPageRoute(
+                          builder: (_) => FacturaDetalleScreen(
+                            facturaId: factura['id']?.toString() ?? '',
+                            ncf: _texto(factura['ncf'], ''),
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.list_alt),
+                    label: const Text('Items, compartir y adjuntos'),
                   ),
                 ),
 
