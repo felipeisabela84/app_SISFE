@@ -1,0 +1,99 @@
+{
+  "ok": true,
+  "rango": {
+    "desde": null,
+    "hasta": "2026-12-06"
+  },
+  "resumen": {
+    "facturas": 4,
+    "notas_credito": 0,
+    "total": 6195,
+    "itbis": 945,
+    "promedio": 1548.75,
+    "factura_mayor": 3658,
+    "clientes": 1,
+    "productos": 1,
+    "borradores": 0
+  },
+  "por_estado": {
+    "enviado": 0,
+    "aceptado": 4,
+    "aceptado_obs": 0,
+    "rechazado": 1
+  },
+  "por_tipo": [
+    {
+      "tipo_ecf": "32",
+      "nombre": "Factura de Consumo",
+      "cantidad": 4,
+      "total": 6195,
+      "itbis": 945
+    }
+  ],
+  "por_dia": [
+    {
+      "periodo": "2026-12-04",
+      "cantidad": 0,
+      "total": 0,
+      "itbis": 0
+    },
+    {
+      "periodo": "2026-12-05",
+      "cantidad": 1,
+      "total": 413,
+      "itbis": 63
+    },
+    {
+      "periodo": "2026-12-06",
+      "cantidad": 0,
+      "total": 0,
+      "itbis": 0
+    }
+  ],
+  "por_mes": [
+    {
+      "periodo": "2026-11",
+      "cantidad": 3,
+      "total": 5782,
+      "itbis": 882
+    },
+    {
+      "periodo": "2026-12",
+      "cantidad": 1,
+      "total": 413,
+      "itbis": 63
+    }
+  ],
+  "top_productos": [
+    {
+      "descripcion": "Instalación",
+      "cantidad": 2,
+      "veces": 1,
+      "total": 2400
+    },
+    {
+      "descripcion": "Café dominicano 1 lb (demo)",
+      "cantidad": 4,
+      "veces": 2,
+      "total": 1400
+    },
+    {
+      "descripcion": "Si",
+      "cantidad": 1,
+      "veces": 1,
+      "total": 950
+    },
+    {
+      "descripcion": "Café oficina",
+      "cantidad": 1,
+      "veces": 1,
+      "total": 350
+    },
+    {
+      "descripcion": "Envío a domicilio",
+      "cantidad": 1,
+      "veces": 1,
+      "total": 150
+    }
+  ]
+}

@@ -10,10 +10,15 @@ import '../features/emitir/emitir_screen.dart';
 import '../features/facturas/facturas_screen.dart';
 import '../features/clientes_productos/clientes_screen.dart';
 import '../features/clientes_productos/productos_screen.dart';
-import '../features/contenido/noticias_screen.dart';
-import '../features/contenido/videos_screen.dart';
-import '../features/contenido/foro_screen.dart';
+import '../features/comunidad/noticias_screen.dart';
+import '../features/comunidad/videos_screen.dart';
+import '../features/comunidad/foro_screen.dart';
 import '../features/camara/perfil_screen.dart';
+import '../features/camara/verificar_screen.dart';
+import '../features/camara/notas_screen.dart';
+import '../features/facturas/mapa_facturas_screen.dart';
+import '../features/herramientas/tasas_screen.dart';
+import '../features/empresa/empresa_screen.dart';
 
 class _Modulo {
   final String titulo;
@@ -37,11 +42,16 @@ class _HomeScreenState extends State<HomeScreen> {
     _Modulo('Inicio', Icons.dashboard, DashboardScreen()),
     _Modulo('Nueva factura', Icons.receipt_long, EmitirScreen()),
     _Modulo('Mis facturas', Icons.list_alt, FacturasScreen()),
+    _Modulo('Mapa de facturas', Icons.map, MapaFacturasScreen()),
     _Modulo('Clientes', Icons.people, ClientesScreen()),
     _Modulo('Productos', Icons.inventory_2, ProductosScreen()),
     _Modulo('Noticias', Icons.newspaper, NoticiasScreen()),
     _Modulo('Videos', Icons.video_library, VideosScreen()),
     _Modulo('Foro', Icons.forum, ForoScreen()),
+    _Modulo('Verificar QR', Icons.qr_code_scanner, VerificarScreen()),
+    _Modulo('Mis notas', Icons.note_alt, NotasScreen()),
+    _Modulo('Tasas de cambio', Icons.currency_exchange, TasasScreen()),
+    _Modulo('Mi empresa', Icons.business, EmpresaScreen()),
     _Modulo('Perfil', Icons.person, PerfilScreen()),
   ];
 
@@ -53,7 +63,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<Usuario> _cargarUsuario() async {
     final data = await ApiClient.get('/auth/me');
-    debugPrint('ME: $data'); // temporal: para ver los campos reales
     return Usuario.fromJson(data);
   }
 

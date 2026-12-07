@@ -5,6 +5,7 @@ import '../../core/storage_service.dart';
 import '../../core/widgets/ui_helpers.dart';
 import 'register_screen.dart';
 import 'change_password_screen.dart';
+import 'recover_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -125,7 +126,18 @@ class _LoginScreenState extends State<LoginScreen> {
                           )
                         : const Text('Entrar'),
                   ),
-            const SizedBox(height: 12),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: _cargando
+                        ? null
+                        : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const RecoverScreen(),
+                            ),
+                          ),
+                    child: const Text('¿Olvidaste tu clave?'),
+                  ),
+            const SizedBox(height: 4),
             TextButton(
               onPressed: _cargando
                     ? null

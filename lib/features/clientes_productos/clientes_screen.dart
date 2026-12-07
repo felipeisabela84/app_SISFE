@@ -34,13 +34,9 @@ class _ClientesScreenState extends State<ClientesScreen> {
   Future<List<Cliente>> _cargarClientes() async {
   final data = await ApiClient.get('/clientes');
 
-  debugPrint('========== RESPUESTA CLIENTES ==========');
-  debugPrint(data.toString());
-  debugPrint('========================================');
 
   final lista = data['clientes'] as List? ?? [];
 
-  debugPrint('TOTAL DE CLIENTES RECIBIDOS: ${lista.length}');
 
   return lista
       .map((item) => Cliente.fromJson(

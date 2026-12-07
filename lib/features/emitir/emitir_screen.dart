@@ -8,6 +8,7 @@ import '../../models/cliente.dart';
 import '../../models/producto.dart';
 import 'selectores.dart';
 import 'resultado_factura_screen.dart';
+import 'calcular_service.dart';
 
 class _Linea {
   final Producto producto;
@@ -131,14 +132,22 @@ class _EmitirScreenState extends State<EmitirScreen> {
   Future<void> _emitir() async {
     if (!_puedeEmitir) return;
 
+    // Totales oficiales de la API (POST /facturas/calcular).
+    setState(() => _emitiendo = true);
+    final calculo = await calcularAntesDeEmitir(context, _cuerpoBase());
+    if (!mounted) return;
+    setState(() => _emitiendo = false);
+    if (calculo == null) return;
+
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('¿Emitir factura?'),
         content: Text(
-          'Subtotal: ${dinero(_subtotal)}\n'
-          'ITBIS: ${dinero(_totalItbis)}\n'
-          'Total: ${dinero(_total)}\n\n'
+          'Subtotal: ${dinero(calculo.subtotal)}\n'
+          'ITBIS: ${dinero(calculo.totalItbis)}\n'
+          'Total: ${dinero(calculo.total)}\n'
+          '${calculo.avisos.map((a) => '\n• $a').join()}\n\n'
           'Se enviará la factura a la DGII.',
         ),
         actions: [
