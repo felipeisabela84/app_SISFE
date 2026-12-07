@@ -25,7 +25,7 @@ class MiApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Facturación',
+      title: 'Facturación Electrónica',
       navigatorKey: navigatorKey,
       theme: AppTheme.claro,
       darkTheme: AppTheme.oscuro,
