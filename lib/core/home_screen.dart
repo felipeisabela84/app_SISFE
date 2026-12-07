@@ -24,7 +24,8 @@ class _Modulo {
   final String titulo;
   final IconData icono;
   final Widget pantalla;
-  const _Modulo(this.titulo, this.icono, this.pantalla);
+  final String? seccion; // título de la sección; solo el primero de cada grupo
+  const _Modulo(this.titulo, this.icono, this.pantalla, [this.seccion]);
 }
 
 class HomeScreen extends StatefulWidget {
@@ -40,18 +41,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final List<_Modulo> _modulos = const [
     _Modulo('Inicio', Icons.dashboard, DashboardScreen()),
-    _Modulo('Nueva factura', Icons.receipt_long, EmitirScreen()),
+    _Modulo('Nueva factura', Icons.receipt_long, EmitirScreen(), 'Facturación'),
     _Modulo('Mis facturas', Icons.list_alt, FacturasScreen()),
     _Modulo('Mapa de facturas', Icons.map, MapaFacturasScreen()),
-    _Modulo('Clientes', Icons.people, ClientesScreen()),
+    _Modulo('Clientes', Icons.people, ClientesScreen(), 'Gestión'),
     _Modulo('Productos', Icons.inventory_2, ProductosScreen()),
-    _Modulo('Noticias', Icons.newspaper, NoticiasScreen()),
+    _Modulo('Noticias', Icons.newspaper, NoticiasScreen(), 'Comunidad'),
     _Modulo('Videos', Icons.video_library, VideosScreen()),
     _Modulo('Foro', Icons.forum, ForoScreen()),
-    _Modulo('Verificar QR', Icons.qr_code_scanner, VerificarScreen()),
+    _Modulo('Verificar QR', Icons.qr_code_scanner, VerificarScreen(),
+        'Herramientas'),
     _Modulo('Mis notas', Icons.note_alt, NotasScreen()),
     _Modulo('Tasas de cambio', Icons.currency_exchange, TasasScreen()),
-    _Modulo('Mi empresa', Icons.business, EmpresaScreen()),
+    _Modulo('Mi empresa', Icons.business, EmpresaScreen(), 'Cuenta'),
     _Modulo('Perfil', Icons.person, PerfilScreen()),
   ];
 
@@ -113,6 +115,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // Título que aparece al inicio de cada sección del menú
+  Widget _tituloSeccion(String texto) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 12, 16, 4),
+      child: Text(
+        texto,
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: Theme.of(context).colorScheme.primary,
+            ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final actual = _modulos[_indice];
@@ -123,7 +138,11 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: EdgeInsets.zero,
           children: [
             _encabezado(),
-            for (var i = 0; i < _modulos.length; i++)
+            for (var i = 0; i < _modulos.length; i++) ...[
+              if (_modulos[i].seccion != null) ...[
+                if (i > 0) const Divider(),
+                _tituloSeccion(_modulos[i].seccion!),
+              ],
               ListTile(
                 leading: Icon(_modulos[i].icono),
                 title: Text(_modulos[i].titulo),
@@ -133,6 +152,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Navigator.pop(context);
                 },
               ),
+            ],
             const Divider(),
             ListTile(
               leading: const Icon(Icons.password),
